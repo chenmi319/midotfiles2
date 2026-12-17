@@ -72,19 +72,35 @@ for marker in pyproject.toml uv.lock uv.toml; do
   builtin cd "$HOME"
 done
 
-# 显式选择同一路径也转为手动管理。
+# 手动选择 base 不应阻止项目接管或边界保护。
 uvsb
 [[ -z "$_UV_AUTO_VENV" ]] || fail 'manual selection retained auto ownership'
 builtin cd "$work/project"
-assert_env "$base" manual_pin
+assert_env "$project" manual_base_yields
+uvsb
+builtin cd "$HOME"
+assert_env "$project" manual_project_pinned
 deactivate
 builtin cd "$HOME"
 assert_env "$base" auto_after_deactivate
 
-# 同一 shell 中实际激活的手动环境和 Conda 不被自动覆盖。
-unset _UV_AUTO_VENV
+uvsb
+builtin cd "$boundary" 2> "$work/error" || true
+[[ -z "$VIRTUAL_ENV" && -s "$work/error" ]] || fail 'manual base crossed boundary'
+builtin cd "$HOME/scripts"
+if uvs 2> "$work/error"; then fail 'uvs selected ancestor'; fi
+[[ "$_UV_AUTO_VENV" == "$base" ]] || fail 'uvs lost auto marker'
 builtin cd "$work/project"
-assert_env "$base" manual_active
+uvs
+[[ -z "$_UV_AUTO_VENV" ]] || fail 'uvs did not pin project'
+builtin cd "$HOME"
+assert_env "$project" uvs_manual
+deactivate
+
+# 同一 shell 中实际激活的其他手动环境和 Conda 不被自动覆盖。
+source "$manual/bin/activate"
+builtin cd "$work/project"
+assert_env "$manual" manual_active
 deactivate
 export CONDA_PREFIX="$work/conda"
 builtin cd "$HOME"
@@ -212,6 +228,9 @@ if uvsb 2> "$work/error"; then fail 'skipped broken nearest environment'; fi
 [[ -s "$work/error" ]] || fail 'missing diagnostic'
 assert_env "$project" missing_preserves_previous
 print -r -- 'return 7' > "$work/project/broken/.venv/bin/activate"
+_UV_AUTO_VENV="$project"
+if uvs 2> "$work/error"; then fail 'uvs accepted failed activation'; fi
+[[ "$_UV_AUTO_VENV" == "$project" ]] || fail 'failed activation lost ownership'
 if uvsb 2> "$work/error"; then fail 'accepted failed activation'; fi
 [[ -s "$work/error" ]] || fail 'missing failure diagnostic'
 print -r -- 'return 0' > "$work/project/broken/.venv/bin/activate"

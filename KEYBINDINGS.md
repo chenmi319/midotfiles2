@@ -51,7 +51,7 @@
 |------|------|------|
 | `0` | n | 跳到首个非空字符（与 `^` 互换） |
 | `^` | n | 跳到行首第 0 列 |
-| `j` / `k` | n | 按屏幕行移动（折行友好） |
+| `j` / `k` | n | 按屏幕行移动；带计数时按实际行移动（如 `5j`） |
 | `,.` | n | 跳到上次编辑位置 |
 | `//` | n | 取消搜索高亮 |
 | `'` / `` ` `` | n | 互换：`'` 跳到精确位置（行+列），`` ` `` 跳到行 |
@@ -126,7 +126,8 @@ Telescope 内部：
 
 | 按键 | 模式 | 作用 |
 |------|------|------|
-| `gd` | n | 跳转到定义 |
+| `gd` | n | 跳转到定义；优先复用当前 tab 的分屏，忽略过期响应 |
+| `,rs` | n | 重启当前缓冲区关联的 LSP 客户端，不重新加载文件 |
 | `,rn` | n | 重命名符号 |
 | `,a` | n/v | Code action |
 | `,qf` | n | Quick fix（自动应用首个修复） |
@@ -246,9 +247,9 @@ Telescope 内部：
 | `,cr` / `,cs` | n | 复制相对路径（两者相同，冗余保留方便记忆） |
 | `,cn` | n | 复制文件名 |
 | `,cl` | n | 复制绝对路径 |
-| `,cs` | v | 复制 `相对路径:行号范围` + 选中内容 |
-| `,cl` | v | 复制 `绝对路径:行号范围` + 选中内容 |
-| `,co` | n | 在 Finder 中打开所在目录（NERDTree 中取光标节点） |
+| `,cs` | v | 复制 `相对路径:行号范围` + 精确选区（字符、行或矩形） |
+| `,cl` | v | 复制 `绝对路径:行号范围` + 精确选区（字符、行或矩形） |
+| `,co` | n | 在系统文件管理器中打开所在目录（NERDTree 中取光标节点） |
 | `,cO` | n | 用系统默认程序打开文件（NERDTree 中取光标节点） |
 
 ### 粘贴与寄存器
@@ -275,7 +276,7 @@ Telescope 内部：
 
 | 按键 | 作用 |
 |------|------|
-| `C-h` / `C-j` / `C-k` / `C-l` | 跨 pane 移动（Vim 感知，与 Neovim 联动） |
+| `C-h` / `C-j` / `C-k` / `C-l` | Bash/Zsh 中跨 pane 移动；与 Neovim 联动，Pi、Claude、OpenCode、Node 等优先接收按键 |
 | `M-h`（Alt+h） | 切换到上一个 window |
 | `M-l`（Alt+l） | 切换到下一个 window |
 
@@ -288,7 +289,7 @@ Telescope 内部：
 | `prefix + c` | 新建 window（继承当前路径） |
 | `M-c`（Alt+c） | 在当前目录新建 window |
 | `prefix + S` | 交互选择 session（树形视图） |
-| `prefix + e` | 切换 pane 同步输入模式 |
+| `prefix + e` | 切换 pane 同步输入；开启时状态栏持续显示红色 `SYNC` |
 
 ### 复制模式 (vi)
 
@@ -319,9 +320,9 @@ Telescope 内部：
 |------|------|
 | `genpass` | 生成 16 位随机密码 |
 | `uvs` | 激活当前目录 `.venv` |
-| `uvsb` | 手动选择并固定最近的 `.venv`；无环境的项目标记处停止，未遇边界才回退 `~/.venv` |
+| `uvsb` | 手动选择最近的 `.venv`；遇项目边界停止，默认的 `~/.venv` 不固定 |
 | `load-uv-venv` | 启动/chpwd 自动选择环境；遇无 `.venv` 的项目边界退出自动环境，保留手动环境并警告 |
-| `conda` | → `micromamba` |
+| `conda` | 仅在 micromamba 可用且没有现成 conda 命令时指向 `micromamba` |
 | `oc` | `opencode`（强制中文 locale） |
 | `occ` | `opencode --continue`（强制中文 locale） |
 
@@ -332,7 +333,7 @@ Telescope 内部：
 | `fixssh` | 在 tmux 中同步 SSH agent 环境变量 |
 | `proxy` | 设置 HTTP/SOCKS5 代理（127.0.0.1:7890） |
 | `unproxy` | 取消代理 |
-| `update_mi_dot_files` | `git pull` 更新 dotfiles 仓库 |
+| `update_mi_dot_files` | `git pull --ff-only` 更新 dotfiles 仓库，分叉时停止 |
 | `mysql57` | Docker 运行 MySQL 5.7 客户端 |
 | `psql13` / `psql11` / `psql10` | Docker 运行对应版本 PostgreSQL 客户端 |
 | `redis-cli` | Docker 运行 Redis CLI |
@@ -410,6 +411,8 @@ Telescope 内部：
 ---
 
 ## Kubernetes / Helm 别名
+
+Zsh 启动时重新扫描 `~/.kube`，只纳入匹配的普通文件和指向普通文件的软链接，排除常见备份。仅在有匹配文件时覆盖 `KUBECONFIG`。
 
 zshrc 中定义了多组集群快捷命令，命名规则统一：
 

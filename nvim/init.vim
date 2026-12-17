@@ -156,6 +156,14 @@ set sessionoptions-=blank
 " 持久化 undo（目录由 Neovim XDG 默认管理）
 set undofile
 
+" 切回编辑器时检查外部修改，不强制覆盖未保存内容。
+set autoread
+augroup AutoReload
+  autocmd!
+  autocmd FocusGained * checktime
+  autocmd BufEnter * execute "checktime " . bufnr()
+augroup END
+
 " 缩进：2 空格，>/<缩进对齐到 shiftwidth 倍数
 set shiftwidth=2
 set softtabstop=2
@@ -224,7 +232,7 @@ colorscheme onedark
 let g:nerdtree_tabs_open_on_gui_startup = 0
 let g:nerdtree_tabs_focus_on_files = 1
 let g:nerdtree_tabs_open_on_new_tab = 1
-let g:NERDTreeIgnore = ['^__pycache__$', '\.pyc$', 'Session.vim', '.DS_Store', '^node_modules$', '\.git$', '\..*cache$']
+let g:NERDTreeIgnore = ['^__pycache__$', '\.pyc$', '^Session\.vim$', '^\.DS_Store$', '^node_modules$', '^\.git$', '^\..*cache$']
 " 显示隐藏文件；精简界面（去掉顶部帮助提示）
 let g:NERDTreeShowHidden = 1
 let g:NERDTreeMinimalUI = 1
@@ -254,9 +262,9 @@ nnoremap <silent> <C-\> :call OpenNerdTree()<CR>
 " 0/^: 交换，0 跳到首个非空字符，^ 跳到行首
 nnoremap 0 ^
 nnoremap ^ 0
-" j/k: 按屏幕行移动（长行折行时更直观）
-nnoremap j gj
-nnoremap k gk
+" j/k 按屏幕行移动；带计数时按实际行移动
+nnoremap <expr> j v:count == 0 ? 'gj' : 'j'
+nnoremap <expr> k v:count == 0 ? 'gk' : 'k'
 " ,.: 跳到上次编辑位置
 nnoremap ,. '.
 
@@ -311,8 +319,12 @@ nnoremap <silent> ,cn :let @+ = expand("%:t")<CR>
 nnoremap <silent> ,cs :let @+ = expand("%:.")<CR>
 nnoremap <silent> ,cl :let @+ = expand("%:p")<CR>
 " visual: 复制路径:行号范围 + 选中内容 (s=short/相对, l=long/绝对)
-xnoremap <silent> ,cs :<C-u>let @+ = expand("%:.") . ":" . line("'<") . "-" . line("'>") . "\n" . join(getline(line("'<"), line("'>")), "\n")<CR>
-xnoremap <silent> ,cl :<C-u>let @+ = expand("%:p") . ":" . line("'<") . "-" . line("'>") . "\n" . join(getline(line("'<"), line("'>")), "\n")<CR>
+function! s:CopySelection(path) abort
+  let l:lines = getregion(getpos("'<"), getpos("'>"), {'type': visualmode()})
+  let @+ = printf("%s:%d-%d\n%s", a:path, line("'<"), line("'>"), join(l:lines, "\n"))
+endfunction
+xnoremap <silent> ,cs :<C-u>call <SID>CopySelection(expand('%:.'))<CR>
+xnoremap <silent> ,cl :<C-u>call <SID>CopySelection(expand('%:p'))<CR>
 " ,co: 在 Finder 中打开所在目录  ,cO: 用系统默认程序打开文件
 " 在 NERDTree 缓冲区中自动取光标所在节点的路径
 function! s:OpenExternal(mode) abort
@@ -328,7 +340,15 @@ function! s:OpenExternal(mode) abort
   else
     let l:target = a:mode ==# 'dir' ? expand('%:p:h') : expand('%:p')
   endif
-  call system('open ' . shellescape(l:target))
+  let l:opener = has('mac') ? 'open' : 'xdg-open'
+  if !executable(l:opener) || empty(l:target)
+    echoerr '无法打开：缺少 ' . l:opener . ' 或目标路径为空'
+    return
+  endif
+  let l:output = system([l:opener, l:target])
+  if v:shell_error
+    echoerr '无法打开 ' . l:target . '：' . trim(l:output)
+  endif
 endfunction
 nnoremap <silent> ,co :call <SID>OpenExternal('dir')<CR>
 nnoremap <silent> ,cO :call <SID>OpenExternal('file')<CR>
@@ -862,6 +882,7 @@ require('trouble').setup({
 })
 
 -- LSP keymaps + autocmd（替代 coc.nvim VimScript 配置）
+local definition_request = 0
 vim.api.nvim_create_autocmd('LspAttach', {
   callback = function(args)
     local bufnr = args.buf
@@ -878,7 +899,13 @@ vim.api.nvim_create_autocmd('LspAttach', {
 
     -- 代码跳转 — K, grr, gri, gra, grt, gO, [d/]d 由 Neovim 0.11+ 内置
     map('n', 'gd', function()
+      definition_request = definition_request + 1
+      local request, origin = definition_request, vim.api.nvim_get_current_win()
       vim.lsp.buf.definition({ on_list = function(options)
+        if request ~= definition_request or origin ~= vim.api.nvim_get_current_win()
+          or bufnr ~= vim.api.nvim_get_current_buf() then
+          return
+        end
         local items = options.items
         if not items or #items == 0 then return end
 
@@ -902,8 +929,11 @@ vim.api.nvim_create_autocmd('LspAttach', {
           return
         end
 
-        -- 目标文件已在某个 tab 打开 → 跳过去
-        for _, tp in ipairs(vim.api.nvim_list_tabpages()) do
+        -- 先复用当前 tab 的分屏，再按原顺序查找其他 tab。
+        local tabs = vim.api.nvim_list_tabpages()
+        local current_tab = table.remove(tabs, vim.fn.tabpagenr())
+        table.insert(tabs, 1, current_tab)
+        for _, tp in ipairs(tabs) do
           for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tp)) do
             if vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win)) == target then
               vim.api.nvim_set_current_tabpage(tp)
@@ -930,10 +960,14 @@ vim.api.nvim_create_autocmd('LspAttach', {
       require('conform').format({ async = true, lsp_format = 'fallback' })
     end, 'Format')
     map('n', '<leader>rs', function()
-      for _, c in ipairs(vim.lsp.get_clients({ bufnr = bufnr })) do
-        c:stop()
+      if vim.fn.has('nvim-0.12') == 1 then
+        vim.cmd('lsp restart')
+      else
+        local clients = vim.lsp.get_clients({ bufnr = bufnr })
+        if #clients > 0 then
+          vim.cmd('LspRestart ' .. table.concat(vim.tbl_map(function(c) return c.name end, clients), ' '))
+        end
       end
-      vim.cmd('edit')
     end, 'Restart LSP servers')
 
     -- 光标停留时高亮当前符号及其引用（仅首个支持的 client 注册一次）

@@ -38,15 +38,31 @@ try_link() {
     return 0
   fi
 
+  local backup="" suffix=0 prefix
   if [ -e "$2" ] || [ -L "$2" ]; then
-    mv -f "$2" "$2.bak.$(date +%Y%m%d%H%M%S)" || return 1
+    prefix="$2.bak.$(date +%Y%m%d%H%M%S)" || return 1
+    backup="$prefix"
+    while [ -e "$backup" ] || [ -L "$backup" ]; do
+      suffix=$((suffix + 1))
+      backup="$prefix.$suffix"
+    done
+    mv -n "$2" "$backup" || return 1
+    if [ -e "$2" ] || [ -L "$2" ]; then
+      echo "try_link: target not moved: $2" >&2
+      return 1
+    fi
   fi
 
-  ln -s "$1" "$2"
+  if ! ln -s "$1" "$2"; then
+    if [ -n "$backup" ]; then
+      printf '备份位置：%s\n确认目标不存在后恢复：mv -n %q %q\n' "$backup" "$backup" "$2" >&2
+    fi
+    return 1
+  fi
 }
 ```
 
-> zshrc 已将 `$HOME/bin` 加入 PATH（优先级最高）。在无 root / brew 权限的远程服务器上，
+> zshrc 初始化 PATH 时优先加入 `$HOME/bin` 和 `$HOME/.local/bin`，按首次出现的顺序去重。在无 root / brew 权限的远程服务器上，
 > 可以直接下载预编译二进制到 `~/bin/`，无需包管理器。
 
 ```bash
@@ -116,16 +132,20 @@ try_link ~/.midotfiles2/p10k.zsh ~/.p10k.zsh
 ```
 
 
+* Homebrew API 和 bottle 默认使用清华镜像，已有的非空环境变量优先。
+* 检测到可执行的 `~/.local/bin/micromamba` 时自动初始化；仅在没有现成 `conda` 命令时设置同名别名。
+* 补全缓存固定在 `~/.zcompcache`，默认每天检查一次，清理超过 14 天的旧缓存。手动清空用 `zcompcache-clear`，两种方式均拒绝清理软链接目录。
+
 ## Python 环境自动选择与手动激活
 
 * `uvs` 只激活当前目录的 `.venv`；`uvsb` 从当前目录逐层向根目录查找最近的 `.venv`，找到后激活它。只有查找途中未遇到项目边界、且所有祖先均没有 `.venv` 时，才使用 `~/.venv`（包括在 home 以外的目录）。
-* 项目边界：某层存在 `pyproject.toml`、`uv.lock` 或 `uv.toml` 任一标记，但没有同层 `.venv`，就报错停止，不继续向上或回退默认环境，避免依赖误装。若同层已有 `.venv`，优先使用它；`.python-version` 不作为边界。自动检查遇到此边界时会退出本函数自动激活的环境；实际激活的手动 venv、Conda/mamba 环境保留并明确警告。请先创建并激活项目环境，不能忽略错误后直接安装依赖。
-* Zsh 启动和每次切目录时通过 `load-uv-venv` 自动选择环境；没有项目环境或边界时激活 `~/.venv`。仅切换本 shell 自动激活的环境，不覆盖实际激活的手动环境或 Conda/mamba。退出 venv 使用 `deactivate`，下次切目录恢复自动选择。
-* `uvsb` 是显式切换命令，可以替换当前 venv；成功选择后按手动环境保留，即使选中的是当前自动环境。`uvs` 也会取消自动管理。同一环境（含软链接）不重复激活；直接 `source` 同一路径无法识别为手动重激活，需要固定环境时使用 `uvs`/`uvsb`。Conda/mamba 请先用对应命令退出，避免环境叠加。
-* 最近的 `.venv` 损坏时直接报错，不跳过它。激活文件缺失或不可读时，自动模式退出自己激活的旧环境，手动调用保留当前环境；脚本执行失败可能已修改 shell 状态，需要检查后重新激活。
+* 项目边界：某层存在 `pyproject.toml`、`uv.lock` 或 `uv.toml` 任一标记，但没有同层 `.venv`，就报错停止，不继续向上或回退默认环境，避免依赖误装。若同层已有 `.venv`，优先使用它；`.python-version` 不作为边界。自动检查遇到此边界时会退出自动激活的环境或手动激活的 `~/.venv`；其他手动 venv、Conda/mamba 环境保留并明确警告。请先创建并激活项目环境，不能忽略错误后直接安装依赖。
+* Zsh 启动和每次切目录时通过 `load-uv-venv` 自动选择环境；没有项目环境或边界时激活 `~/.venv`。`~/.venv` 仅作默认环境，即使手动激活也会让位于项目环境。其他手动环境和 Conda/mamba 不自动切换。退出 venv 使用 `deactivate`，下次切目录恢复自动选择。
+* `uvs` 和 `uvsb` 成功选中非默认环境后将其固定，即使选中的是当前自动环境。失败时不提前清除自动管理标记。同一环境（含软链接）不重复激活；直接 `source` 同一路径无法识别为手动重激活，需要固定环境时使用 `uvs`/`uvsb`。Conda/mamba 请先用对应命令退出，避免环境叠加。
+* 最近的 `.venv` 损坏时直接报错，不跳过它。激活文件缺失或不可读时，自动模式退出自己激活的旧环境或默认环境，手动调用保留当前环境；脚本执行失败可能已修改 shell 状态，需要检查后重新激活。
 * 仅用于可信目录：启动和切目录会自动 `source` 激活脚本，`.venv` 名称不代表可信。可用 `add-zsh-hook -d chpwd load-uv-venv` 暂停切目录检查，但不要在不可信目录启动新 shell。环境切换不修复证书，也不关闭 HTTPS 证书验证。
 * 默认环境需事先在 `~/.venv` 创建，项目依赖放各自 `.venv`；不自动创建环境或安装依赖。
-* tmux 恢复或新 shell 可能继承 `VIRTUAL_ENV` 和 PATH，却没有继承 `deactivate`。未激活 Conda/mamba 时，这种状态视为残留：移除 PATH 中对应的 `bin` 项、清除 `VIRTUAL_ENV` 和提示标记，再按当前目录重新激活，避免变量显示基础环境、`python3` 却指向系统解释器。存在 `deactivate` 的手动环境仍保留。
+* tmux 恢复或新 shell 可能继承 `VIRTUAL_ENV` 和 PATH，却没有继承 `deactivate`。未激活 Conda/mamba 时，这种状态视为残留：移除 PATH 中对应的 `bin` 项、清除 `VIRTUAL_ENV` 和提示标记，再按当前目录重新激活，避免变量显示基础环境、`python3` 却指向系统解释器。存在 `deactivate` 的手动环境仍遵循上面的默认环境和项目环境规则。
 * 更新后建议打开新终端。若需要从手动环境恢复自动选择，先 `deactivate`，再切目录或执行 `load-uv-venv`。边界保护不限制包管理器：退出 venv 后仍需先创建项目环境，避免误装到系统 Python。
 
 验证（只使用临时模拟环境，不加载完整 zshrc、不下载 Python）：

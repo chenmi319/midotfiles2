@@ -10,6 +10,7 @@ fi
 export BUN_INSTALL="$HOME/.bun"
 path=(
   "$HOME/bin"
+  "$HOME/.local/bin"
   /usr/local/bin
   /usr/local/sbin
   /opt/homebrew/opt/libpq/bin
@@ -17,11 +18,12 @@ path=(
   "$BUN_INSTALL/bin"
   $path
 )
+path=("${(@u)path}")
 
 export LANG=en_US.UTF-8
 # LC_ALL 强制覆盖所有 locale 分类，会使 LC_* 单项设置无效；
 # 仅在需要确保所有分类一致时使用，否则只设 LANG 即可
-export LC_ALL=en_US.UTF-8
+# export LC_ALL=en_US.UTF-8
 export EDITOR=vim
 [[ -f ~/.secrets/context7_api_key ]] && export CONTEXT7_API_KEY="$(<~/.secrets/context7_api_key)"
 [[ -f ~/.secrets/sentry_access_token ]] && export SENTRY_ACCESS_TOKEN="$(<~/.secrets/sentry_access_token)"
@@ -32,8 +34,8 @@ export VISUAL="$EDITOR"
 export LESS="-F -i -j4 -M -R -w -z-4 --mouse"
 
 # Homebrew 镜像（清华 TUNA）
-export HOMEBREW_API_DOMAIN="https://mirrors.tuna.tsinghua.edu.cn/homebrew-bottles/api"
-export HOMEBREW_BOTTLE_DOMAIN="https://mirrors.tuna.tsinghua.edu.cn/homebrew-bottles"
+export HOMEBREW_API_DOMAIN="${HOMEBREW_API_DOMAIN:-https://mirrors.tuna.tsinghua.edu.cn/homebrew-bottles/api}"
+export HOMEBREW_BOTTLE_DOMAIN="${HOMEBREW_BOTTLE_DOMAIN:-https://mirrors.tuna.tsinghua.edu.cn/homebrew-bottles}"
 
 ### --- 3. Oh-My-Zsh 配置 ---------------------------------------------------
 export ZSH="$HOME/.oh-my-zsh"
@@ -77,47 +79,46 @@ fpath+=${ZSH_CUSTOM:-${ZSH:-~/.oh-my-zsh}/custom}/plugins/zsh-completions/src
 fpath=($HOME/.docker/completions $fpath)
 
 # 可调参数
-ZCOMP_CACHE_DIR=${ZCOMP_CACHE_DIR:-$HOME/.zcompcache}
 ZCOMP_CACHE_TTL_DAYS=${ZCOMP_CACHE_TTL_DAYS:-14}
 ZCOMP_CACHE_CLEAN_INTERVAL_SECS=${ZCOMP_CACHE_CLEAN_INTERVAL_SECS:-86400}
 
-mkdir -p "$ZCOMP_CACHE_DIR"
+zmodload zsh/datetime
 
-# 自动清理（带锁 + 限频，后台执行不阻塞启动）
-_zcompcache_clean() {
-  local stamp="$ZCOMP_CACHE_DIR/.last_clean"
-  local lock="$ZCOMP_CACHE_DIR/.clean.lock"
-  local now=$EPOCHSECONDS
-  local last=0
-
-  [[ -f $stamp ]] && read -r last < "$stamp"
-  [[ $last != <-> ]] && last=0
-  (( now - last < ZCOMP_CACHE_CLEAN_INTERVAL_SECS )) && return 0
-
-  # 清除残留锁文件（超过 60 分钟视为异常）
-  command find "$lock" -mmin +60 -delete 2>/dev/null
-
-  if ( set -o noclobber; : > "$lock" ) 2>/dev/null; then
-    trap 'rm -f "$lock"' EXIT
-    command find "$ZCOMP_CACHE_DIR" \
-      -type f ! -name '.last_clean' ! -name '.clean.lock' \
-      -mtime +$((ZCOMP_CACHE_TTL_DAYS)) -print -delete >/dev/null 2>&1
-    command find "$ZCOMP_CACHE_DIR" -type d -empty -delete >/dev/null 2>&1
-    print -r -- "$now" >| "$stamp"
-  fi
-}
-_zcompcache_clean &!
-
-# 手动一键清理
-zcompcache-clear() {
-  if [[ -z "$ZCOMP_CACHE_DIR" || "$ZCOMP_CACHE_DIR" == "/" || "$ZCOMP_CACHE_DIR" == "$HOME" ]]; then
-    echo "zcompcache-clear: unsafe ZCOMP_CACHE_DIR: $ZCOMP_CACHE_DIR" >&2
+# 清理只在固定目录中执行；拒绝跟随被替换的缓存目录软链接。
+_zcompcache_clean() (
+  local dir="$HOME/.zcompcache" now=$EPOCHSECONDS last=0
+  if [[ "$HOME" != /* || "$HOME" == / || -L "$dir" ]]; then
+    print -u2 -r -- "拒绝清理不安全的缓存目录：$dir"
     return 1
   fi
+  mkdir -p "$dir" && builtin cd -q -P -- "$dir" || return 1
+  [[ "$PWD" == "${HOME:A}/.zcompcache" && ! -L .last_clean ]] || return 1
 
-  command find "$ZCOMP_CACHE_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null
-  : >| "$ZCOMP_CACHE_DIR/.last_clean"
-  echo "zcompcache cleared."
+  if [[ $1 != manual ]]; then
+    [[ -f .last_clean ]] && read -r last < .last_clean
+    [[ $last == <-> ]] || last=0
+    (( now - last < ZCOMP_CACHE_CLEAN_INTERVAL_SECS )) && return 0
+  fi
+
+  # 超过 60 分钟的锁视为残留；手动清理也遵守同一把锁。
+  if [[ -e .clean.lock ]]; then
+    command find .clean.lock -mmin +60 -delete || return 1
+  fi
+  mkdir .clean.lock || return 1
+  trap 'rmdir .clean.lock' EXIT
+  if [[ $1 == manual ]]; then
+    command find . -mindepth 1 ! -path './.clean.lock' -delete || return 1
+  else
+    command find . -type f ! -name .last_clean -mtime +$ZCOMP_CACHE_TTL_DAYS -delete || return 1
+    command find . -mindepth 1 -type d ! -path './.clean.lock' -empty -delete || return 1
+  fi
+  print -r -- "$now" >| .last_clean
+)
+_zcompcache_clean 2>/dev/null &!
+
+zcompcache-clear() {
+  _zcompcache_clean manual || { print -u2 'zcompcache: 清理失败'; return 1; }
+  print 'zcompcache cleared.'
 }
 
 ### --- 5. 加载 Oh-My-Zsh ---------------------------------------------------
@@ -148,18 +149,19 @@ zstyle ':completion:*' use-cache on
 zstyle ':completion:*' cache-path "$HOME/.zcompcache"
 
 ### --- 7. 工具初始化 --------------------------------------------------------
-# >>> mamba initialize >>>
-# !! Contents within this block are managed by 'mamba shell init' !!
-export MAMBA_EXE="$HOME/.local/bin/micromamba";
-export MAMBA_ROOT_PREFIX="$HOME/micromamba";
-__mamba_setup="$("$MAMBA_EXE" shell hook --shell zsh --root-prefix "$MAMBA_ROOT_PREFIX" 2> /dev/null)"
-if [ $? -eq 0 ]; then
+if [[ -x "$HOME/.local/bin/micromamba" ]]; then
+  export MAMBA_EXE="$HOME/.local/bin/micromamba"
+  export MAMBA_ROOT_PREFIX="$HOME/micromamba"
+  if __mamba_setup=$("$MAMBA_EXE" shell hook --shell zsh --root-prefix "$MAMBA_ROOT_PREFIX"); then
     eval "$__mamba_setup"
-else
+  else
     alias micromamba="$MAMBA_EXE"
+  fi
+  unset __mamba_setup
+  if ! whence conda >/dev/null; then
+    alias conda=micromamba
+  fi
 fi
-unset __mamba_setup
-# <<< mamba initialize <<<
 
 # goenv
 (( $+commands[goenv] )) && eval "$(goenv init -)"
@@ -271,16 +273,32 @@ try_link() {
     return 0
   fi
 
+  local backup="" suffix=0 prefix
   if [ -e "$2" ] || [ -L "$2" ]; then
-    mv -f "$2" "$2.bak.$(date +%Y%m%d%H%M%S)" || return 1
+    prefix="$2.bak.$(date +%Y%m%d%H%M%S)" || return 1
+    backup="$prefix"
+    while [ -e "$backup" ] || [ -L "$backup" ]; do
+      suffix=$((suffix + 1))
+      backup="$prefix.$suffix"
+    done
+    mv -n "$2" "$backup" || return 1
+    if [ -e "$2" ] || [ -L "$2" ]; then
+      echo "try_link: target not moved: $2" >&2
+      return 1
+    fi
   fi
 
-  ln -s "$1" "$2"
+  if ! ln -s "$1" "$2"; then
+    if [ -n "$backup" ]; then
+      printf '备份位置：%s\n确认目标不存在后恢复：mv -n %q %q\n' "$backup" "$backup" "$2" >&2
+    fi
+    return 1
+  fi
 }
 
 # 更新 dotfiles 仓库
 update_mi_dot_files() {
-  git -C ~/.midotfiles2 pull
+  git -C ~/.midotfiles2 pull --ff-only
 }
 
 # 仅用于可信目录：source 项目激活脚本会执行其中的代码。
@@ -292,16 +310,18 @@ _uv_select_env() {
     path=("${(@)path:|inherited_bins}")
     unset VIRTUAL_ENV VIRTUAL_ENV_PROMPT _UV_AUTO_VENV
   fi
-  local owned=0
-  if [[ -n "$VIRTUAL_ENV" && "$VIRTUAL_ENV" == "$_UV_AUTO_VENV" && -z "$CONDA_PREFIX" ]]; then
-    owned=1
+  local replaceable=0
+  if [[ -n "$VIRTUAL_ENV" && -z "$CONDA_PREFIX" &&
+        ( "$VIRTUAL_ENV" == "$_UV_AUTO_VENV" || "${VIRTUAL_ENV:A}" == "${target:A}" ) ]]; then
+    # 默认环境即使手动激活也应让位于项目。
+    replaceable=1
   else
     unset _UV_AUTO_VENV
   fi
   # shortcut: 直接 source 同一路径无法与自动激活区分；需手动固定时使用 uvs/uvsb。
 
   while true; do
-    if [[ -e "$dir/.venv" || -L "$dir/.venv" ]]; then
+    if [[ "$mode" == current || -e "$dir/.venv" || -L "$dir/.venv" ]]; then
       target="$dir/.venv"
       break
     fi
@@ -320,7 +340,7 @@ _uv_select_env() {
     problem="激活文件不存在或不可读：$target/bin/activate"
   fi
   if [[ -n "$problem" ]]; then
-    if [[ "$mode" == auto && $owned == 1 ]]; then
+    if [[ "$mode" == auto && $replaceable == 1 ]]; then
       deactivate || return 1
       unset _UV_AUTO_VENV
     fi
@@ -330,14 +350,15 @@ _uv_select_env() {
     fi
     return 1
   fi
-  # 实际激活的手动环境不归 hook 管理，但仍须先检查项目边界并警告。
-  if [[ "$mode" == auto && $owned == 0 && ( -n "$VIRTUAL_ENV" || -n "$CONDA_PREFIX" ) ]]; then
+  # 其他手动环境不归 hook 管理，但仍须先检查项目边界并警告。
+  if [[ "$mode" == auto && $replaceable == 0 && ( -n "$VIRTUAL_ENV" || -n "$CONDA_PREFIX" ) ]]; then
     return 0
   fi
-  [[ "$mode" == manual ]] && unset _UV_AUTO_VENV
-  [[ -n "$VIRTUAL_ENV" && "${VIRTUAL_ENV:A}" == "${target:A}" ]] && return 0
+  if [[ -n "$VIRTUAL_ENV" && "${VIRTUAL_ENV:A}" == "${target:A}" ]]; then
+    [[ "$mode" == auto ]] || unset _UV_AUTO_VENV
+    return 0
+  fi
 
-  unset _UV_AUTO_VENV
   if ! source "$target/bin/activate"; then
     print -u2 -r -- "uvsb: 激活失败：$target（环境可能已部分修改，请检查后重新激活）"
     return 1
@@ -348,12 +369,16 @@ _uv_select_env() {
   fi
   if [[ "$mode" == auto ]]; then
     typeset -g _UV_AUTO_VENV="$VIRTUAL_ENV"
+  else
+    unset _UV_AUTO_VENV
   fi
   return 0
 }
 
 # 清除旧别名，允许在已有 shell 中重新加载函数定义。
 (( $+aliases[uvsb] )) && unalias uvsb
+(( $+aliases[uvs] )) && unalias uvs
+function uvs() { _uv_select_env current; }
 function uvsb() { _uv_select_env manual; }
 load-uv-venv() { _uv_select_env auto; }
 add-zsh-hook chpwd load-uv-venv
@@ -372,10 +397,8 @@ oc()  { LANG=zh_CN.UTF-8 LC_CTYPE=zh_CN.UTF-8 command opencode "$@"; }
 occ() { LANG=zh_CN.UTF-8 LC_CTYPE=zh_CN.UTF-8 command opencode "$@" --continue; }
 
 ### --- 9. 别名 --------------------------------------------------------------
-alias conda=micromamba
 alias genpass='openssl rand -base64 24 | cut -c1-16'
 alias tmuxid='tmux display-message -p "#{session_name}:#{window_index}.#{pane_index}"'
-alias uvs='unset _UV_AUTO_VENV; source .venv/bin/activate'
 # Pi：当前 Node 环境 / 指定 Node 24
 alias pic='pi --continue'
 alias pir='pi --resume'
@@ -521,13 +544,16 @@ claude-tencent-deepseek-v4-pro() {
 # KUBECONFIG：自动聚合 ~/.kube 下的配置文件
 typeset -gaU KUBEFILES
 KUBEFILES=(
-  $HOME/.kube/chenmi-*(N)
-  $HOME/.kube/*eks*(N)
-  $HOME/.kube/*rancher*.yaml(N)
-  $HOME/.kube/*mixbio*.yaml(N)
-  $HOME/.kube/*mycluster(N)
+  "$HOME/.kube/"chenmi-*(N-.)
+  "$HOME/.kube/"*eks*(N-.)
+  "$HOME/.kube/"*rancher*.yaml(N-.)
+  "$HOME/.kube/"*mixbio*.yaml(N-.)
+  "$HOME/.kube/"*mycluster(N-.)
 )
-export KUBECONFIG="${(j.:.)KUBEFILES}"
+KUBEFILES=("${(@)KUBEFILES:#*(\~|.bak|.bak.*|.old|.orig|.backup|.tmp|.swp)}")
+if (( ${#KUBEFILES} )); then
+  export KUBECONFIG="${(j.:.)KUBEFILES}"
+fi
 
 # kubectl 上下文快捷别名
 alias kube_prod_ro='kubectl --kubeconfig ~/.kube/chenmi-kube-pro-dev-ro --context=prod'
@@ -610,11 +636,7 @@ add-zsh-hook precmd load-nvmrc
 # add-zsh-hook precmd fix_mouse
 
 # The next line updates PATH for the Google Cloud SDK.
-if [ -f '/Users/chenmi/Downloads/google-cloud-sdk/path.zsh.inc' ]; then . '/Users/chenmi/Downloads/google-cloud-sdk/path.zsh.inc'; fi
+if [ -f "$HOME/Downloads/google-cloud-sdk/path.zsh.inc" ]; then . "$HOME/Downloads/google-cloud-sdk/path.zsh.inc"; fi
 
 # The next line enables shell command completion for gcloud.
-if [ -f '/Users/chenmi/Downloads/google-cloud-sdk/completion.zsh.inc' ]; then . '/Users/chenmi/Downloads/google-cloud-sdk/completion.zsh.inc'; fi
-
-
-# Added by Antigravity CLI installer
-export PATH="/Users/chenmi/.local/bin:$PATH"
+if [ -f "$HOME/Downloads/google-cloud-sdk/completion.zsh.inc" ]; then . "$HOME/Downloads/google-cloud-sdk/completion.zsh.inc"; fi
