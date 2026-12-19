@@ -398,7 +398,16 @@ occ() { LANG=zh_CN.UTF-8 LC_CTYPE=zh_CN.UTF-8 command opencode "$@" --continue; 
 
 ### --- 9. 别名 --------------------------------------------------------------
 alias genpass='openssl rand -base64 24 | cut -c1-16'
-alias tmuxid='tmux display-message -p "#{session_name}:#{window_index}.#{pane_index}"'
+(( $+aliases[tmuxid] )) && unalias tmuxid
+function tmuxid() {
+  local id
+  id=$(tmux display-message -p '#{session_name}:#{window_index}.#{pane_index}') || return $?
+  if [[ -t 1 ]]; then
+    print -r -- "$id"
+  else
+    print -rn -- "$id"
+  fi
+}
 # Pi：当前 Node 环境 / 指定 Node 24
 alias pic='pi --continue'
 alias pir='pi --resume'
