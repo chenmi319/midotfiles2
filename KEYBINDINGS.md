@@ -282,6 +282,8 @@ Telescope 内部：
 
 ### 分屏与窗口管理
 
+分屏和新建窗口时，仅当 Shell 记录的路径仍指向当前窗格的实际目录才保留软链接路径，否则使用实际目录。
+
 | 按键 | 作用 |
 |------|------|
 | `prefix + "` | 纵向分割 pane（继承当前路径） |
@@ -330,7 +332,8 @@ Telescope 内部：
 
 | 函数 | 作用 |
 |------|------|
-| `fixssh` | 在 tmux 中同步 SSH agent 环境变量 |
+| `tmuxid` | 输出当前窗格的 `会话:窗口.窗格`，管道输出无末尾换行 |
+| `fixssh` | 从当前窗格所属的 tmux 会话同步 SSH agent 环境变量 |
 | `proxy` | 设置 HTTP/SOCKS5 代理（127.0.0.1:7890） |
 | `unproxy` | 取消代理 |
 | `update_mi_dot_files` | `git pull --ff-only` 更新 dotfiles 仓库，分叉时停止 |

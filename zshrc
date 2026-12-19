@@ -214,8 +214,9 @@ fix_mouse() {
 }
 
 # tmux 中同步 $PWD 到 pane 变量（保留软链接路径，供 new-window/split-window 使用）
-if [[ -n "$TMUX" ]]; then
-  _tmux_sync_pwd() { tmux set-option -p @pane_pwd "$PWD" 2>/dev/null; }
+if [[ -n "$TMUX" && -n "$TMUX_PANE" ]]; then
+  _tmux_sync_pwd() { tmux set-option -p -t "$TMUX_PANE" @pane_pwd "$PWD"; }
+  add-zsh-hook chpwd _tmux_sync_pwd
   add-zsh-hook precmd _tmux_sync_pwd
 fi
 
@@ -224,7 +225,9 @@ fixssh() {
   local sock
 
   [[ -n "$TMUX" ]] || return 0
-  sock=$(tmux show-environment -qv SSH_AUTH_SOCK) || return 1
+  [[ -n "$TMUX_PANE" ]] || return 1
+  sock=$(tmux show-environment -t "$TMUX_PANE" SSH_AUTH_SOCK) || return 1
+  sock=${sock#SSH_AUTH_SOCK=}
   [[ -S "$sock" ]] || {
     printf 'fixssh: agent socket 不存在：%s\n' "$sock" >&2
     return 1
@@ -401,7 +404,9 @@ alias genpass='openssl rand -base64 24 | cut -c1-16'
 (( $+aliases[tmuxid] )) && unalias tmuxid
 function tmuxid() {
   local id
-  id=$(tmux display-message -p '#{session_name}:#{window_index}.#{pane_index}') || return $?
+  [[ -n "$TMUX_PANE" ]] || { print -u2 'tmuxid: 当前不在 tmux 窗格中'; return 1; }
+  id=$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}:#{window_index}.#{pane_index}') || return $?
+  [[ -n "$id" ]] || return 1
   if [[ -t 1 ]]; then
     print -r -- "$id"
   else
