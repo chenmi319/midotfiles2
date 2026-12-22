@@ -137,3 +137,15 @@ id_ed25519
 # task_plan.md
 # findings.md
 # progress.md
+
+# Browser automation
+.playwright-mcp/
+.playwright-cli/
+
+# Development caches
+.eslintcache
+.stylelintcache
+*.tsbuildinfo
+
+# Test coverage
+.nyc_output/
