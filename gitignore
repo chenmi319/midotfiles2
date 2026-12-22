@@ -149,3 +149,6 @@ id_ed25519
 
 # Test coverage
 .nyc_output/
+
+# Python virtual environments
+.venv/
