@@ -5,7 +5,8 @@
 > 主要面向 macOS，Linux 服务器可参考但需自行将 `brew` 替换为 `apt`/`yum` 等包管理器命令。
 
 * 安装 git、curl（macOS 需要 Homebrew 或 Xcode Command Line Tools）
-* 安装 [MesloLGS NF 字体](https://github.com/romkatv/powerlevel10k?tab=readme-ov-file#fonts) 并在终端中启用（Powerlevel10k 主题需要，装晚了终端会乱码）
+* 在运行终端的电脑上安装 [Maple Mono NF CN](https://github.com/subframe7536/maple-font)（macOS：`brew install --cask font-maple-mono-nf-cn`）。通过 SSH 连接的服务器无需安装字体。
+* iTerm2：Settings → Profiles → Text → Font 选择 `Maple Mono NF CN`（Regular，22 pt），关闭 **Use a different font for non-ASCII text**，让中文和 Nerd Font 图标使用同一字体。
 * iTerm2：配色使用 Dark Background 即可，避免使用 Solarized Dark 等其他主题
 * iTerm2：Preferences → General → Selection → Applications in terminal may access clipboard
 * iTerm2：关闭标签页活动指示（tmux 状态栏刷新会触发，改由 tmux 自身的 monitor-activity 提示）：
