@@ -413,6 +413,9 @@ function tmuxid() {
     print -rn -- "$id"
   fi
 }
+# tmux 会隐藏终端名称，让 Pi 的 Powerline 状态栏误用 ASCII 图标
+export POWERLINE_NERD_FONTS=1
+
 # Pi：当前 Node 环境 / 指定 Node 24
 alias pic='pi --continue'
 alias pir='pi --resume'
